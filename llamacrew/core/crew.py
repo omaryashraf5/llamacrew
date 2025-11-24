@@ -88,7 +88,6 @@ class Crew:
 
     def _validate_task_dependencies(self) -> None:
         """Check for circular dependencies in tasks."""
-        task_map = {task.task_id: task for task in self.tasks}
 
         def has_cycle(task: Task, visited: set, rec_stack: set) -> bool:
             visited.add(task.task_id)
@@ -114,6 +113,7 @@ class Crew:
         self,
         inputs: Optional[Dict[str, Any]] = None,
         memory_backend: Optional[Any] = None,
+        llama_adapter: Optional[Any] = None,
     ) -> CrewOutput:
         """
         Start the crew execution.
@@ -122,6 +122,8 @@ class Crew:
             inputs: Optional input data for the crew
             memory_backend: Optional memory backend (e.g., LlamaStackMemoryBackend).
                           If None and memory=True, uses in-memory storage.
+            llama_adapter: Optional LlamaStackAdapter instance for custom Llama Stack connection.
+                         If None, uses default adapter with http://localhost:8321
 
         Returns:
             CrewOutput with results from all tasks
@@ -135,6 +137,7 @@ class Crew:
             verbose=self.verbose,
             checkpoint_enabled=self.checkpoint_enabled,
             memory_backend=memory_backend,
+            llama_adapter=llama_adapter,
         )
 
         return engine.execute(inputs or {})

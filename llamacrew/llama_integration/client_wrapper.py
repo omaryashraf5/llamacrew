@@ -17,7 +17,7 @@ class LlamaStackAdapter:
 
     def __init__(
         self,
-        base_url: str = "http://localhost:5000",
+        base_url: str = "http://localhost:8321",
         api_key: Optional[str] = None,
     ):
         """
@@ -67,14 +67,23 @@ class LlamaStackAdapter:
 
             # Execute turn (always streaming internally for better control)
             response_text = None
+            response_parts = []
+
             for chunk in llama_agent.create_turn(
                 messages=messages,
                 session_id=session_id,
                 stream=True,
             ):
-                # Extract final response from the last chunk
-                if chunk.response:
-                    response_text = self._extract_response_from_chunk(chunk)
+                # The response is in chunk.event, not chunk.response!
+                if chunk.event:
+                    text = self._extract_response_from_event(chunk.event)
+                    if text:
+                        response_parts.append(text)
+                        response_text = text  # Keep last non-empty response
+
+            # If we got parts, join them
+            if response_parts:
+                return "".join(response_parts)
 
             if response_text is None:
                 raise RuntimeError("No response received from agent")
@@ -108,7 +117,7 @@ class LlamaStackAdapter:
         # Create Llama SDK agent
         llama_agent = LlamaAgent(
             client=self.client,
-            model=agent.llm_config.get("model", "llama3-70b"),
+            model=agent.llm_config.get("model", "ollama/llama3.3:70b"),
             instructions=instructions,
             tools=tools,
         )
@@ -239,6 +248,50 @@ class LlamaStackAdapter:
 
         return tools
 
+    def _extract_response_from_event(self, event: Any) -> str:
+        """
+        Extract text from agent turn event.
+
+        Args:
+            event: Event from AgentStreamChunk
+
+        Returns:
+            Extracted text content
+        """
+        try:
+            # Check for delta/streaming events
+            if hasattr(event, "delta"):
+                delta = event.delta
+                if hasattr(delta, "text"):
+                    return delta.text
+                elif isinstance(delta, str):
+                    return delta
+
+            # Check if it's a turn complete event with response
+            if hasattr(event, "payload"):
+                payload = event.payload
+
+                if hasattr(payload, "turn"):
+                    turn = payload.turn
+                    if hasattr(turn, "output_message"):
+                        message = turn.output_message
+                        if hasattr(message, "content"):
+                            content = message.content
+                            if isinstance(content, str):
+                                return content
+                            elif isinstance(content, list) and len(content) > 0:
+                                # Get text from first content item
+                                first_content = content[0]
+                                if hasattr(first_content, "text"):
+                                    return first_content.text
+                                elif isinstance(first_content, dict) and "text" in first_content:
+                                    return first_content["text"]
+
+            return ""
+
+        except Exception:
+            return ""
+
     def _extract_response_from_chunk(self, chunk: Any) -> str:
         """
         Extract text from agent stream chunk.
@@ -255,21 +308,37 @@ class LlamaStackAdapter:
 
             response = chunk.response
 
+            # Debug: print response structure
+            print(f"DEBUG: Response type: {type(response)}")
+            print(f"DEBUG: Response attributes: {dir(response)}")
+
             # Response has output list
             if hasattr(response, "output") and len(response.output) > 0:
                 output_item = response.output[0]
+                print(
+                    f"DEBUG: Output item type: {type(output_item)}, attributes: {dir(output_item)}"
+                )
 
                 # Check for message type
                 if hasattr(output_item, "type") and output_item.type == "message":
                     if hasattr(output_item, "content") and len(output_item.content) > 0:
                         content_item = output_item.content[0]
+                        print(f"DEBUG: Content item: {content_item}")
                         if hasattr(content_item, "text"):
                             return content_item.text
 
-            # Fallback
-            return str(response)
+            # Try direct text attribute
+            if hasattr(response, "text"):
+                print(f"DEBUG: Found direct text: {response.text}")
+                return response.text
+
+            # Try to convert to string
+            response_str = str(response)
+            print(f"DEBUG: Fallback string: {response_str}")
+            return response_str
 
         except Exception as e:
+            print(f"DEBUG: Exception in extract: {e}")
             raise RuntimeError(f"Failed to extract response: {str(e)}") from e
 
     def get_available_models(self) -> List[str]:

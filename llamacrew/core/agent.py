@@ -46,7 +46,7 @@ class Agent:
 
         # Set default LLM config
         if "model" not in self.llm_config:
-            self.llm_config["model"] = "llama3-70b"
+            self.llm_config["model"] = "ollama/llama3.3:70b"
         if "temperature" not in self.llm_config:
             self.llm_config["temperature"] = 0.7
 
